@@ -26,6 +26,9 @@ NO_SLOT_PHRASES = [
     "no slots available",
 ]
 
+# Фразы-маркеры для мая на разных языках
+MAY_MARKERS = ["май", "may", "mai"]
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -61,26 +64,42 @@ def send_telegram(text: str) -> bool:
         return False
 
 
-def check_slots() -> bool:
-    """Возвращает True если слоты появились."""
+def check_slots() -> str:
+    """
+    Возвращает:
+    - "no_slots" если мест нет вообще
+    - "may_slots" если найдены места на МАЙ
+    - "other_slots" если места есть, но НЕ на май (например, на июнь)
+    """
     try:
         r = requests.get(TLS_URL, headers=HEADERS, timeout=20)
         html = r.text
+        
+        # Проверяем, есть ли заглушки об отсутствии мест
         for phrase in NO_SLOT_PHRASES:
             if phrase.lower() in html.lower():
-                return False
+                return "no_slots"
+        
         if len(html) < 1000:
             log.warning("Страница слишком короткая — возможно блокировка")
-            return False
-        return True
+            return "no_slots"
+            
+        # Если места есть, проверяем, относятся ли они к маю
+        has_may = any(marker in html.lower() for marker in MAY_MARKERS)
+        
+        if has_may:
+            return "may_slots"
+        else:
+            return "other_slots"
+            
     except Exception as e:
         log.error(f"Ошибка запроса: {e}")
-        return False
+        return "no_slots"
 
 
 def main():
     log.info("=" * 50)
-    log.info("🚀 TLScontact монитор запущен")
+    log.info("🚀 TLScontact монитор запущен (Фильтр: ТОЛЬКО МАЙ)")
     log.info(f"URL: {TLS_URL}")
     log.info(f"Интервал: {INTERVAL} сек")
     log.info("=" * 50)
@@ -89,7 +108,7 @@ def main():
         "🤖 <b>Монитор TLScontact запущен!</b>\n\n"
         f"Слежу за: <a href='{TLS_URL}'>страницей записи</a>\n"
         f"Интервал проверки: каждые {INTERVAL} секунд\n\n"
-        "Пришлю сообщение как только появятся слоты 👀"
+        "🎯 <b>Настроен фильтр: Ищу слоты ТОЛЬКО НА МАЙ 2026!</b>"
     )
 
     check_num = 0
@@ -100,27 +119,33 @@ def main():
         now = datetime.now().strftime("%H:%M:%S")
         log.info(f"Проверка #{check_num} [{now}]...")
 
-        slots_found = check_slots()
+        status = check_slots()
 
-        if slots_found:
+        if status == "may_slots":
             if not alerted:
-                log.info("🎉 СЛОТЫ НАЙДЕНЫ!")
+                log.info("🎉 СЛОТЫ НА МАЙ НАЙДЕНЫ!")
                 send_telegram(
-                    "🎉 <b>СЛОТЫ ПОЯВИЛИСЬ!</b>\n\n"
-                    "На сайте TLScontact (Германия из Бишкека) "
-                    "появилось свободное время для записи!\n\n"
+                    "🔥 <b>СРОЧНО! СЛОТЫ НА МАЙ!</b>\n\n"
+                    "На сайте TLScontact появилось свободное время именно на <b>МАЙ 2026</b>!\n\n"
                     f"👉 <a href='{TLS_URL}'>ЗАПИСАТЬСЯ СЕЙЧАС</a>\n\n"
                     f"⏰ {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}\n\n"
-                    "⚡ Поторопитесь — слоты быстро разбирают!"
+                    "⚡ Быстрее заходи, пока не забрали!"
                 )
                 alerted = True
             else:
-                log.info("Слоты всё ещё есть (уведомление уже отправлено)")
+                log.info("Слоты на май всё ещё висят (уведомление уже отправлено)")
+                
+        elif status == "other_slots":
+            log.info("⚠️ Слоты есть, но они НЕ на май (июнь или позже). Пропускаю...")
+            if alerted:
+                alerted = False
+                log.info("Майские слоты пропали, сброс флага")
+                
         else:
             log.info("Слотов нет — следующая проверка через %d сек", INTERVAL)
             if alerted:
                 alerted = False
-                log.info("Слоты снова исчезли, сброс флага")
+                log.info("Слоты пропали, сброс флага")
 
         time.sleep(INTERVAL)
 
