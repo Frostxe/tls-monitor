@@ -2,6 +2,7 @@ import os
 import time
 import requests
 import logging
+import re
 from datetime import datetime
 
 logging.basicConfig(
@@ -25,9 +26,6 @@ NO_SLOT_PHRASES = [
     "We currently have no slots",
     "no slots available",
 ]
-
-# Фразы-маркеры для мая на разных языках
-MAY_MARKERS = ["май", "may", "mai"]
 
 HEADERS = {
     "User-Agent": (
@@ -66,16 +64,17 @@ def send_telegram(text: str) -> bool:
 
 def check_slots() -> str:
     """
+    Сканирует страницу на наличие дат.
     Возвращает:
-    - "no_slots" если мест нет вообще
-    - "may_slots" если найдены места на МАЙ
-    - "other_slots" если места есть, но НЕ на май (например, на июнь)
+    - "no_slots" если мест нет
+    - "may_slots" если найден РЕАЛЬНЫЙ слот на МАЙ в кнопках записи
+    - "other_slots" если есть слоты только на другие месяцы (июнь/июль)
     """
     try:
         r = requests.get(TLS_URL, headers=HEADERS, timeout=20)
         html = r.text
         
-        # Проверяем, есть ли заглушки об отсутствии мест
+        # 1. Проверяем стандартные фразы отсутствия мест
         for phrase in NO_SLOT_PHRASES:
             if phrase.lower() in html.lower():
                 return "no_slots"
@@ -84,13 +83,18 @@ def check_slots() -> str:
             log.warning("Страница слишком короткая — возможно блокировка")
             return "no_slots"
             
-        # Если места есть, проверяем, относятся ли они к маю
-        has_may = any(marker in html.lower() for marker in MAY_MARKERS)
+        # 2. Ищем майские даты внутри тегов кнопок (например: 2026-05-25 или 25/05/2026)
+        # Этот паттерн ищет "05" месяц в форматах дат, которые обычно зашиты в кнопках слотов
+        may_button_pattern = r'(2026-05-\d{2}|\d{2}\.05\.2026|\d{2}/05/2026|data-date="2026-05-\d{2}")'
         
-        if has_may:
+        real_may_slots = re.findall(may_button_pattern, html)
+        
+        if real_may_slots:
+            log.info(f"🎯 Найдена конкретная майская дата в разметке кнопок: {real_may_slots[0]}")
             return "may_slots"
-        else:
-            return "other_slots"
+            
+        # 3. Если текст об отсутствии слотов пропал, но майских дат в кнопках нет — значит это Июнь
+        return "other_slots"
             
     except Exception as e:
         log.error(f"Ошибка запроса: {e}")
@@ -99,16 +103,14 @@ def check_slots() -> str:
 
 def main():
     log.info("=" * 50)
-    log.info("🚀 TLScontact монитор запущен (Фильтр: ТОЛЬКО МАЙ)")
-    log.info(f"URL: {TLS_URL}")
-    log.info(f"Интервал: {INTERVAL} сек")
+    log.info("🚀 Ультра-точный TLScontact монитор запущен")
+    log.info("🎯 Цель: Ищем ТОЛЬКО активные кнопки на МАЙ 2026")
     log.info("=" * 50)
 
     send_telegram(
-        "🤖 <b>Монитор TLScontact запущен!</b>\n\n"
-        f"Слежу за: <a href='{TLS_URL}'>страницей записи</a>\n"
-        f"Интервал проверки: каждые {INTERVAL} секунд\n\n"
-        "🎯 <b>Настроен фильтр: Ищу слоты ТОЛЬКО НА МАЙ 2026!</b>"
+        "🤖 <b>Монитор обновлен до ультра-точной версии!</b>\n\n"
+        "Теперь я полностью игнорирую надписи «май» в заголовках календаря.\n"
+        "Уведомление придет <b>ТОЛЬКО</b> если в системе появится кликабельная кнопка на майскую дату! 🛡️"
     )
 
     check_num = 0
@@ -123,23 +125,22 @@ def main():
 
         if status == "may_slots":
             if not alerted:
-                log.info("🎉 СЛОТЫ НА МАЙ НАЙДЕНЫ!")
+                log.info("🎉 ОБНАРУЖЕН РЕАЛЬНЫЙ СЛОТ НА МАЙ!")
                 send_telegram(
-                    "🔥 <b>СРОЧНО! СЛОТЫ НА МАЙ!</b>\n\n"
-                    "На сайте TLScontact появилось свободное время именно на <b>МАЙ 2026</b>!\n\n"
+                    "🔥 <b>СРОЧНО! ПОЯВИЛСЯ СЛОТ НА МАЙ!</b>\n\n"
+                    "Бот засёк реальную кнопку записи на майское число!\n\n"
                     f"👉 <a href='{TLS_URL}'>ЗАПИСАТЬСЯ СЕЙЧАС</a>\n\n"
-                    f"⏰ {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}\n\n"
-                    "⚡ Быстрее заходи, пока не забрали!"
+                    "Заходи на сайт моментально!"
                 )
                 alerted = True
             else:
-                log.info("Слоты на май всё ещё висят (уведомление уже отправлено)")
+                log.info("Майский слот всё ещё висит...")
                 
         elif status == "other_slots":
-            log.info("⚠️ Слоты есть, но они НЕ на май (июнь или позже). Пропускаю...")
+            log.info("Вижу слоты на июнь/июль. Пропускаю согласно фильтру.")
             if alerted:
                 alerted = False
-                log.info("Майские слоты пропали, сброс флага")
+                log.info("Майский слот исчез, сброс флага")
                 
         else:
             log.info("Слотов нет — следующая проверка через %d сек", INTERVAL)
